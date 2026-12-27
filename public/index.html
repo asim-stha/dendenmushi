@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Denden Mushi</title>
+<style>
+body{font-family:system-ui;background:#10202b;color:#fff;text-align:center;padding:32px 16px}
+input,button{font-size:18px;padding:12px;border-radius:10px;border:0;margin:6px}
+#talk{width:200px;height:200px;border-radius:50%;background:#e8a13a;font-size:24px;touch-action:none;user-select:none;-webkit-user-select:none}
+#talk.on{background:#d9483b}
+#talk:disabled{opacity:.4}
+</style></head><body>
+<h1>🐌 Denden Mushi</h1>
+<input id="room" placeholder="Room code"><button id="join">Connect</button>
+<p id="status">Not connected</p>
+<button id="talk" disabled>Hold to talk</button>
+<script>
+const $ = id => document.getElementById(id);
+let ws, ctx, talking = false, playAt = 0;
+$('join').onclick = async () => {
+  try {
+    ctx = ctx || new AudioContext({ sampleRate: 16000 });
+    await ctx.resume();
+    if (!ctx.node) {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      ctx.node = ctx.createScriptProcessor(1024, 1, 1);
+      ctx.createMediaStreamSource(stream).connect(ctx.node);
+      ctx.node.connect(ctx.destination);
+      ctx.node.onaudioprocess = e => {
+        if (!talking || !ws || ws.readyState !== 1) return;
+        const f = e.inputBuffer.getChannelData(0);
+        ws.send(Int16Array.from(f, v => Math.max(-1, Math.min(1, v)) * 32767));
+      };
+    }
+  } catch (err) { $('status').textContent = 'Mic error: ' + err.message; return; }
+  if (ws) { ws.onclose = null; ws.close(); }
+  const room = $('room').value.trim() || 'snail';
+  ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/?room=' + encodeURIComponent(room));
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { $('status').textContent = 'Connected: ' + room; $('talk').disabled = false; };
+  ws.onclose = () => { $('status').textContent = 'Disconnected, press Connect'; $('talk').disabled = true; };
+  ws.onmessage = e => {
+    const pcm = new Int16Array(e.data);
+    const buf = ctx.createBuffer(1, pcm.length, 16000);
+    buf.getChannelData(0).set(Float32Array.from(pcm, v => v / 32768));
+    const src = ctx.createBufferSource();
+    src.buffer = buf; src.connect(ctx.destination);
+    if (playAt < ctx.currentTime) playAt = ctx.currentTime + 0.15;
+    src.start(playAt); playAt += buf.duration;
+  };
+};
+const set = on => { talking = on; $('talk').classList.toggle('on', on); };
+$('talk').onpointerdown = e => { $('talk').setPointerCapture(e.pointerId); set(true); };
+$('talk').onpointerup = $('talk').onpointercancel = () => set(false);
+</script></body></html>
